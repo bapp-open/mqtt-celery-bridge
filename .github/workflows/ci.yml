@@ -1,0 +1,58 @@
+name: ci
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"   # weekly: catch newly published vulnerabilities
+
+jobs:
+  go:
+    name: unit tests (race + leak checks), comparison with real Celery
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make test
+      - run: make build
+
+  vulncheck:
+    name: known vulnerabilities (govulncheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  golden:
+    name: goldens regenerated from real Celery must be unchanged
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: cp testdata/golden.jsonl.gz /tmp/committed.jsonl.gz
+      - run: make golden GOLDEN_REDIS_URL=redis://127.0.0.1:6379/5
+      - name: compare (decompressed: gzip headers differ between runs)
+        run: cmp <(zcat /tmp/committed.jsonl.gz) <(zcat testdata/golden.jsonl.gz)
+
+  integration:
+    name: end to end (Mosquitto, Redis, PostgreSQL, Celery worker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: make integration

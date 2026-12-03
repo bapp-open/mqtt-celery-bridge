@@ -1,0 +1,255 @@
+package broker
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bapp-open/mqtt-celery-bridge/internal/celery/config"
+	"github.com/bapp-open/mqtt-celery-bridge/internal/celery/message"
+)
+
+// redisPub publishes the way kombu's Redis transport does
+// (kombu/transport/redis.py: Channel._put, _queue_bind, get_table and
+// kombu/transport/virtual/base.py: Channel.basic_publish).
+type redisPub struct {
+	addr     string
+	username string
+	password string
+	db       int
+	tls      *tls.Config
+	opts     message.RedisOptions
+	// sentinel, when set, supplies the master's address on every
+	// connection instead of addr.
+	sentinel *sentinel
+
+	respConn
+	// declared mirrors kombu's per-connection declaration cache and the
+	// virtual transport's exchange table (state.exchanges).
+	declared map[string]bool
+	exTypes  map[string]string
+}
+
+func newRedis(u *url.URL, s *config.Settings) (Publisher, error) {
+	opts, err := message.RedisOptionsFrom(s.BrokerTransportOptions)
+	if err != nil {
+		return nil, err
+	}
+	r := &redisPub{opts: opts}
+	host, port := u.Hostname(), u.Port()
+	if host == "" {
+		host = "localhost"
+	}
+	if port == "" {
+		port = "6379"
+	}
+	r.addr = net.JoinHostPort(host, port)
+	if u.User != nil {
+		r.username = u.User.Username()
+		r.password, _ = u.User.Password()
+	}
+	// kombu/transport/redis.py: Channel._prepare_virtual_host
+	vhost := strings.TrimPrefix(u.Path, "/")
+	if vhost != "" {
+		db, err := strconv.Atoi(vhost)
+		if err != nil {
+			return nil, fmt.Errorf("redis broker URL: database must be an integer, got %q", vhost)
+		}
+		r.db = db
+	}
+	if u.Scheme == "rediss" {
+		cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+		q := u.Query()
+		switch strings.ToLower(q.Get("ssl_cert_reqs")) {
+		case "none", "cert_none":
+			cfg.InsecureSkipVerify = true
+		}
+		if ca := q.Get("ssl_ca_certs"); ca != "" {
+			pem, err := os.ReadFile(ca)
+			if err != nil {
+				return nil, fmt.Errorf("ssl_ca_certs: %w", err)
+			}
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM(pem) {
+				return nil, fmt.Errorf("ssl_ca_certs: no certificates in %s", ca)
+			}
+			cfg.RootCAs = pool
+		}
+		if cert, key := q.Get("ssl_certfile"), q.Get("ssl_keyfile"); cert != "" && key != "" {
+			pair, err := tls.LoadX509KeyPair(cert, key)
+			if err != nil {
+				return nil, fmt.Errorf("ssl_certfile/ssl_keyfile: %w", err)
+			}
+			cfg.Certificates = []tls.Certificate{pair}
+		}
+		r.tls = cfg
+	}
+	return r, nil
+}
+
+func (r *redisPub) Close() error {
+	if r.conn == nil {
+		return nil
+	}
+	err := r.conn.Close()
+	r.conn, r.rd, r.declared, r.exTypes = nil, nil, nil, nil
+	return err
+}
+
+func deadline(ctx context.Context, def time.Duration) time.Time {
+	if d, ok := ctx.Deadline(); ok {
+		return d
+	}
+	return time.Now().Add(def)
+}
+
+func (r *redisPub) connect(ctx context.Context) error {
+	if r.conn != nil {
+		return nil
+	}
+	addr := r.addr
+	if r.sentinel != nil {
+		a, err := r.sentinel.discover(ctx)
+		if err != nil {
+			return err
+		}
+		addr = a
+	}
+	d := net.Dialer{KeepAlive: 30 * time.Second}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	if r.tls != nil {
+		tc := tls.Client(conn, r.tls)
+		if err := tc.HandshakeContext(ctx); err != nil {
+			conn.Close()
+			return err
+		}
+		conn = tc
+	}
+	r.conn, r.rd = conn, bufio.NewReader(conn)
+	r.declared, r.exTypes = map[string]bool{}, map[string]string{}
+	_ = conn.SetDeadline(deadline(ctx, 10*time.Second))
+	if r.password != "" {
+		var err error
+		if r.username != "" {
+			_, err = r.do("AUTH", r.username, r.password)
+		} else {
+			_, err = r.do("AUTH", r.password)
+		}
+		if err != nil {
+			r.Close()
+			return fmt.Errorf("redis AUTH: %w", err)
+		}
+	}
+	if r.db != 0 {
+		if _, err := r.do("SELECT", strconv.Itoa(r.db)); err != nil {
+			r.Close()
+			return fmt.Errorf("redis SELECT %d: %w", r.db, err)
+		}
+	}
+	return nil
+}
+
+func uuid4() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func (r *redisPub) Publish(ctx context.Context, m *message.Message) (err error) {
+	if err := r.connect(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		// A protocol-level error reply leaves the connection usable; any
+		// other error means its state is unknown.
+		var re redisError
+		if err != nil && !errors.As(err, &re) && !errors.Is(err, message.ErrUnsupported) && !errors.Is(err, errUndeliverable) {
+			r.Close()
+		}
+		// With Sentinel, READONLY means the master we are connected to was
+		// demoted: drop the connection so the next attempt asks the
+		// Sentinels again (redis-py: SentinelManagedConnection.read_response).
+		if err != nil && r.sentinel != nil && errors.As(err, &re) && strings.HasPrefix(string(re), "READONLY") {
+			r.Close()
+			err = fmt.Errorf("%w (the master was demoted; the next attempt asks Sentinel for the new one)", err)
+		}
+	}()
+	_ = r.conn.SetDeadline(deadline(ctx, 10*time.Second))
+	prefix := r.opts.GlobalKeyPrefix
+
+	// maybe_declare(queue): the only effect on Redis is the binding.
+	if q := m.Queue; q != nil && !q.NoDeclare && q.Exchange.Name != "" && !r.declared[q.Name] {
+		typ := q.Exchange.Type
+		if q.Exchange.NoDeclare || strings.HasPrefix(q.Exchange.Name, "amq.") {
+			typ = "direct" // never registered: virtual Channel.typeof default
+		} else {
+			r.exTypes[q.Exchange.Name] = typ
+		}
+		qq := *q
+		qq.Exchange.Type = typ
+		key, member, err := message.RedisBinding(&qq, r.opts)
+		if err != nil {
+			return err
+		}
+		if _, err := r.do("SADD", prefix+key, member); err != nil {
+			return err
+		}
+		if !q.AutoDelete {
+			r.declared[q.Name] = true
+		}
+	}
+
+	payload := string(m.RedisPayload(uuid4()))
+	if m.Exchange == "" {
+		// "anon exchange: routing_key is the destination queue"
+		_, err := r.do("LPUSH", prefix+m.RedisQueueKey(m.RoutingKey, r.opts), payload)
+		return err
+	}
+	typ := r.exTypes[m.Exchange]
+	if typ == "" {
+		typ = "direct"
+	}
+	rep, err := r.do("SMEMBERS", prefix+"_kombu.binding."+m.Exchange)
+	if err != nil {
+		return err
+	}
+	var members []string
+	if list, ok := rep.([]any); ok {
+		for _, it := range list {
+			if s, ok := it.(string); ok {
+				members = append(members, s)
+			}
+		}
+	}
+	queues, err := message.RedisRoute(typ, members, m.RoutingKey, r.opts)
+	if err != nil {
+		return err
+	}
+	if len(queues) == 0 {
+		// kombu would warn and drop the message.
+		return fmt.Errorf("%w: exchange %q has no queue bound for routing key %q", errUndeliverable, m.Exchange, m.RoutingKey)
+	}
+	for _, q := range queues {
+		if _, err := r.do("LPUSH", prefix+m.RedisQueueKey(q, r.opts), payload); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var errUndeliverable = errors.New("undeliverable")

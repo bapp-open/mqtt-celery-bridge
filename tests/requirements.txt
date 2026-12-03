@@ -1,0 +1,8 @@
+# Pinned reference versions: testdata/golden is generated with these.
+celery[redis]==5.7.0
+kombu==5.7.0
+Django>=5.2
+django-gobeat==0.2.1
+paho-mqtt>=2.1
+pytest>=9.2.0
+psycopg[binary]>=3.2
