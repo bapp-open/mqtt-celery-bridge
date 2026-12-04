@@ -41,7 +41,7 @@ jobs:
           python-version: "3.13"
       - run: cp testdata/golden.jsonl.gz /tmp/committed.jsonl.gz
       - run: make golden GOLDEN_REDIS_URL=redis://127.0.0.1:6379/5
-      - name: compare (decompressed: gzip headers differ between runs)
+      - name: "compare (decompressed: gzip headers differ between runs)"
         run: cmp <(zcat /tmp/committed.jsonl.gz) <(zcat testdata/golden.jsonl.gz)
 
   integration:
