@@ -59,16 +59,13 @@ func loadEnv(lookup func(string) (string, bool)) (*env, error) {
 		BrokerURL:              getenv(lookup, "MQTTBRIDGE_BROKER_URL", ""),
 		BrokerTransportOptions: getenv(lookup, "MQTTBRIDGE_BROKER_TRANSPORT_OPTIONS", ""),
 		Timezone:               getenv(lookup, "MQTTBRIDGE_TIMEZONE", ""),
-		Task:                   getenv(lookup, "MQTTBRIDGE_TASK", ""),
+		Task:                   getenv(lookup, "MQTTBRIDGE_TASK", "django_mqtt_celery_bridge.dispatch"),
 		HTTPAddr:               getenv(lookup, "MQTTBRIDGE_HTTP_ADDR", ":9099"),
 		LogLevel:               getenv(lookup, "MQTTBRIDGE_LOG_LEVEL", "info"),
 		LogFormat:              getenv(lookup, "MQTTBRIDGE_LOG_FORMAT", "json"),
 	}
 	if e.DatabaseURL == "" && e.SettingsFile == "" {
 		return nil, fmt.Errorf("DATABASE_URL (the Django database holding django_gobeat_settings) or MQTTBRIDGE_SETTINGS_FILE is required")
-	}
-	if e.Task == "" {
-		return nil, fmt.Errorf("MQTTBRIDGE_TASK is required: the Celery task called with topic= and payload= for every message")
 	}
 	for _, d := range []struct {
 		key, def string

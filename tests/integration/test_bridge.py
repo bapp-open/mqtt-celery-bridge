@@ -21,7 +21,7 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 BIN = os.path.join(ROOT, 'bin', 'mqttbridge')
 COMPOSE = ['docker', 'compose', '-p', 'mqttbridge-it', '-f', os.path.join(HERE, 'docker-compose.yml')]
 HTTP = '127.0.0.1:19099'
-ENV = dict(os.environ, DJANGO_SETTINGS_MODULE='proj.settings', PYTHONPATH=HERE)
+ENV = dict(os.environ, DJANGO_SETTINGS_MODULE='proj.settings', PYTHONPATH=HERE + os.pathsep + ROOT)
 BRIDGE_ENV = dict(
     os.environ,
     DATABASE_URL='postgres://bridge:bridge@127.0.0.1:15440/bridge?sslmode=disable',
@@ -29,7 +29,6 @@ BRIDGE_ENV = dict(
     MQTT_CLIENT_ID='bridge-it',
     MQTT_TOPICS='backend/#',
     MQTT_KEEPALIVE='5s',
-    MQTTBRIDGE_TASK='bridge.handle',
     MQTTBRIDGE_HTTP_ADDR=HTTP,
     MQTTBRIDGE_LOG_FORMAT='text',
     MQTTBRIDGE_LOG_LEVEL='debug',
@@ -78,6 +77,7 @@ def stack():
                                         env=ENV, capture_output=True).returncode == 0,
                  timeout=60, what='postgres + migrate')
         subprocess.run([py, '-m', 'django', 'gobeat_sync'], cwd=HERE, env=ENV, check=True)
+        subprocess.run([py, '-m', 'django', 'mqtt_bridge_check'], cwd=HERE, env=ENV, check=True)
         worker = subprocess.Popen([py, '-m', 'celery', '-A', 'proj', 'worker', '-Q', 'mqtt', '-P', 'solo',
                                    '--without-gossip', '--without-mingle', '-l', 'WARNING'],
                                   cwd=HERE, env=ENV)
@@ -125,7 +125,7 @@ def test_every_message_reaches_the_worker(publisher):
     publish(publisher, MESSAGES[:3], qos=1)
     publish(publisher, MESSAGES[3:], qos=0)
     got = received(len(MESSAGES))
-    assert got == [{'topic': t, 'payload': p} for t, p in MESSAGES]
+    assert got == [{'topic': t, 'payload': p, 'client_id': t.split('/')[1]} for t, p in MESSAGES]
 
 
 def test_broker_outage_is_retried(publisher):
@@ -137,7 +137,7 @@ def test_broker_outage_is_retried(publisher):
     finally:
         subprocess.run(COMPOSE + ['start', 'redis'], check=True)
     got = received(1, timeout=60)
-    assert got == [{'topic': 'backend/outage', 'payload': 'during the outage'}]
+    assert got == [{'topic': 'backend/outage', 'payload': 'during the outage', 'client_id': 'outage'}]
     wait_for(lambda: health() == 200, what='healthy again')
 
 
@@ -147,4 +147,4 @@ def test_messages_sent_while_the_bridge_is_down_are_delivered(stack, publisher):
     publish(publisher, [('backend/offline/%d' % i, 'queued %d' % i) for i in range(5)], qos=1)
     stack['p'] = start_bridge()
     got = received(5)
-    assert got == [{'topic': 'backend/offline/%d' % i, 'payload': 'queued %d' % i} for i in range(5)]
+    assert got == [{'topic': 'backend/offline/%d' % i, 'payload': 'queued %d' % i, 'client_id': 'offline'} for i in range(5)]

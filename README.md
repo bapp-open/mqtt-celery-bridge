@@ -8,8 +8,11 @@ RSS) with a static Go binary that idles at about 3 MiB.
 For every message the bridge sends exactly what Python would send for
 
 ```python
-handle.delay(topic=msg.topic, payload=msg.payload.decode())
+dispatch.delay(topic=msg.topic, payload=msg.payload.decode())
 ```
+
+and the companion Django app, `django-mqtt-celery-bridge` (on PyPI), runs
+the handlers you register for that topic in the Celery worker.
 
 The routing, serializer, compression, broker URL and transport options come
 from the settings row that [django_gobeat](https://github.com/bapp-open/django-celery-beat-go)
@@ -18,22 +21,52 @@ app would publish: same queue, exchange, headers and body. The test suite
 compares the bridge's messages byte for byte with messages captured from
 real Celery (`testdata/golden.jsonl.gz`).
 
-## The Python side
+## The Django side: `django-mqtt-celery-bridge`
 
-One task receives every message; parsing and validation stay in Python:
-
-```python
-# myapp/tasks.py
-from celery import shared_task
-
-@shared_task(name='myapp.tasks.handle_mqtt_message')
-def handle_mqtt_message(topic: str, payload: str):
-    ...
+```
+pip install django-mqtt-celery-bridge
 ```
 
-The project needs `django_gobeat` in `INSTALLED_APPS` and the settings row
-written (`manage.py gobeat_sync`, or automatically after `migrate`). The
-bridge refuses to start when the task is not registered in that row.
+```python
+INSTALLED_APPS = [
+    ...,
+    'django_gobeat',               # writes the settings row the bridge reads
+    'django_mqtt_celery_bridge',
+]
+```
+
+Handlers live in `<app>/mqtt_handlers.py` (imported at startup, like
+`admin.py`). Topic patterns are MQTT filters whose wildcards can be named:
+`+name` is one level, `#name` the rest of the topic (last level only).
+
+```python
+# devices/mqtt_handlers.py
+from django_mqtt_celery_bridge import mqtt_handler
+
+@mqtt_handler('devices/+device_id/#', json=True)
+def device_message(topic, payload, device_id):
+    ...                      # payload is the decoded JSON
+
+@mqtt_handler('devices/+/status')
+def status(topic, payload):
+    ...                      # payload is the text
+```
+
+The bridge calls the task `django_mqtt_celery_bridge.dispatch(topic, payload)`
+for every message (the default `MQTTBRIDGE_TASK`); it runs, in the Celery
+worker, every handler whose pattern matches. A handler that raises does not
+stop the others; the task then fails with the first error. A topic without
+a handler is logged. With `json=True`, a payload that is not JSON is logged
+and that handler is skipped.
+
+`manage.py mqtt_bridge_check` lists the handlers, prints the `MQTT_TOPICS`
+value that covers them, checks that the task is in the django_gobeat
+settings row (the bridge refuses to start without it), and with
+`--topic devices/d1/status` shows which handlers a topic runs.
+
+The settings row is written by `manage.py gobeat_sync`, or automatically
+after `migrate`. You can also point `MQTTBRIDGE_TASK` at a task of your own
+that takes `topic` and `payload`.
 
 ## Delivery
 
@@ -58,7 +91,7 @@ bridge refuses to start when the task is not registered in that row.
 | `MQTTBRIDGE_SETTINGS_FILE` | | Read the settings document from a JSON file instead |
 | `MQTTBRIDGE_SETTINGS_KEY` | `default` | Key of the settings row |
 | `MQTTBRIDGE_SETTINGS_REFRESH` | `60s` | How often the row's version is re-checked (at most once per message) |
-| `MQTTBRIDGE_TASK` | | **Required.** Celery task called with `topic=` and `payload=` |
+| `MQTTBRIDGE_TASK` | `django_mqtt_celery_bridge.dispatch` | Celery task called with `topic=` and `payload=` |
 | `MQTTBRIDGE_BROKER_URL` | from the row | Celery broker URL (`redis://`, `rediss://`, `sentinel://...;sentinel://...`, `amqp://`) |
 | `MQTTBRIDGE_BROKER_TRANSPORT_OPTIONS` | from the row | JSON object |
 | `MQTTBRIDGE_TIMEZONE` | from the row | Celery timezone (only used for `expires`) |
@@ -101,7 +134,6 @@ containers:
       - { name: MQTT_TOPICS, value: "backend/#" }
       - { name: MQTT_USERNAME, valueFrom: { secretKeyRef: { name: mqtt, key: username } } }
       - { name: MQTT_PASSWORD, valueFrom: { secretKeyRef: { name: mqtt, key: password } } }
-      - { name: MQTTBRIDGE_TASK, value: "myapp.tasks.handle_mqtt_message" }
     readinessProbe: { httpGet: { path: /healthz, port: 9099 } }
     livenessProbe: { httpGet: { path: /livez, port: 9099 } }
     resources:
@@ -115,13 +147,14 @@ client id.
 ## Limits
 
 - MQTT 3.1.1, subscribe only, QoS 0 and 1.
-- One task for all topics.
+- One Celery task for all topics (`dispatch` then routes by topic, in the worker).
 - Celery message protocol 2 with the `json` serializer (as gobeat).
 
 ## Development
 
 ```
 make test          # unit tests, race detector, goroutine leak checks, golden comparison
+make pytest        # the Django app
 make integration   # Mosquitto + Redis + PostgreSQL in Docker, real gobeat_sync, real Celery worker
 make golden        # regenerate testdata/golden.jsonl.gz from real Celery (needs Redis)
 ```

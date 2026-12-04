@@ -6,3 +6,4 @@ django-gobeat==0.2.1
 paho-mqtt>=2.1
 pytest>=9.2.0
 psycopg[binary]>=3.2
+pytest-django>=4.11

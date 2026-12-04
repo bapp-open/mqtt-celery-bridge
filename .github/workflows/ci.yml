@@ -17,6 +17,17 @@ jobs:
       - run: make test
       - run: make build
 
+  python:
+    name: Django app (handlers, dispatch task, check command)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: make pytest
+      - run: python -m pip install build twine && python -m build && twine check --strict dist/*
+
   vulncheck:
     name: known vulnerabilities (govulncheck)
     runs-on: ubuntu-latest

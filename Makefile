@@ -6,10 +6,10 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOLDEN_REDIS_URL ?= redis://127.0.0.1:6379/5
 export GOLDEN_REDIS_URL
 
-.PHONY: ci build test golden integration venv docker vendor
+.PHONY: ci build test pytest golden integration venv docker vendor
 
 ## ci: unit tests (race + goroutine leak checks), golden comparison, end to end
-ci: test integration
+ci: test pytest integration
 
 build:
 	CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/mqttbridge ./cmd/mqttbridge
@@ -19,6 +19,10 @@ test:
 	test -z "$$(gofmt -l cmd internal)"
 	go vet ./...
 	go test -race -count=1 ./...
+
+## pytest: the Django app (handlers, dispatch task, mqtt_bridge_check)
+pytest: venv
+	cd tests/python && ../../$(PY) -m pytest -q -p no:cacheprovider
 
 venv: $(PY)
 $(PY):

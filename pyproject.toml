@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "django-mqtt-celery-bridge"
+version = "0.2.0"
+description = "Django side of mqtt-celery-bridge, a small Go process that turns MQTT messages into Celery tasks: topic handlers and the task the bridge calls"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["django", "celery", "mqtt", "iot", "bridge", "paho"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: Django",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Celery",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Communications",
+    "Topic :: System :: Distributed Computing",
+]
+dependencies = [
+    "Django>=5.2",
+    "celery>=5.7,<5.8",
+    "django-gobeat>=0.2.1",
+]
+
+[project.urls]
+Repository = "https://github.com/bapp-open/mqtt-celery-bridge"
+Issues = "https://github.com/bapp-open/mqtt-celery-bridge/issues"
+
+[tool.setuptools.packages.find]
+include = ["django_mqtt_celery_bridge*"]

@@ -1,5 +1,6 @@
-# Release: push a tag vX.Y.Z.
+# Release: push a tag vX.Y.Z (matching `version` in pyproject.toml).
 #   - Docker image  -> ghcr.io/<owner>/mqtt-celery-bridge:X.Y.Z, :X.Y, :latest (amd64 + arm64)
+#   - Python package -> PyPI (django-mqtt-celery-bridge), via trusted publishing (no token stored)
 #   - static binaries -> attached to the GitHub release
 name: release
 on:
@@ -17,7 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: v
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        name: tag must match pyproject.toml and the package
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
+          src="$(sed -n "s/^__version__ = '\(.*\)'/\1/p" django_mqtt_celery_bridge/__init__.py)"
+          echo "tag=$tag pyproject=$pkg django_mqtt_celery_bridge=$src"
+          test "$tag" = "$pkg" && test "$tag" = "$src"
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -79,3 +87,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --verify-tag
+
+  pypi:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write   # trusted publishing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build && python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1

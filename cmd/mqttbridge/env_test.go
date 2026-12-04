@@ -36,6 +36,11 @@ func TestLoadEnvDefaults(t *testing.T) {
 	if e.MQTT.Username != nil || e.MQTT.Password != nil {
 		t.Error("credentials without being configured")
 	}
+	m := base()
+	delete(m, "MQTTBRIDGE_TASK")
+	if d, _ := loadEnv(lookup(m)); d.Task != "django_mqtt_celery_bridge.dispatch" {
+		t.Errorf("default task %q", d.Task)
+	}
 	if e.SettingsRefresh != time.Minute || e.MQTT.KeepAlive != time.Minute || e.HTTPAddr != ":9099" {
 		t.Errorf("defaults %+v", e)
 	}
@@ -68,7 +73,6 @@ func TestLoadEnvErrors(t *testing.T) {
 		want string
 	}{
 		"no settings source": {drop: "DATABASE_URL", want: "DATABASE_URL"},
-		"no task":            {drop: "MQTTBRIDGE_TASK", want: "MQTTBRIDGE_TASK"},
 		"no url":             {drop: "MQTT_URL", want: "MQTT_URL is required"},
 		"no topics":          {drop: "MQTT_TOPICS", want: "MQTT_TOPICS"},
 		"no client id":       {drop: "MQTT_CLIENT_ID", want: "MQTT_CLIENT_ID"},
