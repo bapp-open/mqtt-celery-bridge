@@ -13,7 +13,7 @@ the handlers registered for the topic::
 """
 from .registry import Pattern, handlers_for, mqtt_handler, registry
 
-__version__ = '0.2.0'
+__version__ = '0.2.1'
 
 #: The Celery task the bridge calls (MQTTBRIDGE_TASK's default).
 TASK_NAME = 'django_mqtt_celery_bridge.dispatch'

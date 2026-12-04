@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-mqtt-celery-bridge"
-version = "0.2.0"
+version = "0.2.1"
 description = "Django side of mqtt-celery-bridge, a small Go process that turns MQTT messages into Celery tasks: topic handlers and the task the bridge calls"
 readme = "README.md"
 license = "MIT"

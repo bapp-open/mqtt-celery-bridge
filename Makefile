@@ -18,6 +18,8 @@ build:
 test:
 	test -z "$$(gofmt -l cmd internal)"
 	go vet ./...
+	@# the image has no /usr/share/zoneinfo: the binary must embed the time zone database
+	go list -deps ./cmd/mqttbridge | grep -qx time/tzdata || (echo "cmd/mqttbridge must import time/tzdata" >&2; exit 1)
 	go test -race -count=1 ./...
 
 ## pytest: the Django app (handlers, dispatch task, mqtt_bridge_check)

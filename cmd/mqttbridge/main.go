@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the image (FROM scratch) has no system zoneinfo; settings carry e.g. Europe/Bucharest
 
 	"github.com/bapp-open/mqtt-celery-bridge/internal/bridge"
 	"github.com/bapp-open/mqtt-celery-bridge/internal/settings"
