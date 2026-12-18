@@ -1,8 +1,8 @@
 module github.com/bapp-open/mqtt-celery-bridge
 
-go 1.26.0
+go 1.26.12
 
-toolchain go1.26.11
+toolchain go1.27.5
 
 require github.com/jackc/pgx/v5 v5.13.0
 

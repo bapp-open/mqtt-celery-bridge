@@ -150,6 +150,10 @@ client id.
 - One Celery task for all topics (`dispatch` then routes by topic, in the worker).
 - Celery message protocol 2 with the `json` serializer (as gobeat).
 
+## Changelog
+
+See the [release history](https://github.com/bapp-open/mqtt-celery-bridge/blob/main/CHANGELOG.md) for changes and upgrade notes.
+
 ## Development
 
 ```
